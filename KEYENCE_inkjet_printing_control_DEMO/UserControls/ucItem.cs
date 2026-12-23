@@ -133,7 +133,7 @@ namespace KEYENCE_inkjet_printing_control_DEMO.UserControls
                                 };
 
                                 // ✅ Call the new manager to update this printer's status and rewrite the file.
-                                //LiveStatusManager.UpdateAndSaveStatus(currentStatus);
+                                LiveStatusManager.UpdateAndSaveStatus(currentStatus);
 
                                 string directory = Path.GetDirectoryName(logFilePath);
                                 if (!Directory.Exists(directory))
@@ -331,7 +331,7 @@ namespace KEYENCE_inkjet_printing_control_DEMO.UserControls
                 currentStatus.ErrorDetail = "---";
                 currentStatus.ErrorCode = "---";
             }
-            //LiveStatusManager.UpdateAndSaveStatus(currentStatus);
+            LiveStatusManager.UpdateAndSaveStatus(currentStatus);
         }
 
         private void SetStatusColor(string status)

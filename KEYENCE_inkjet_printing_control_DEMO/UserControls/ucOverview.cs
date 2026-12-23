@@ -39,15 +39,10 @@ namespace KEYENCE_inkjet_printing_control_DEMO.UserControls
                     {
                         Console.WriteLine($"[{inkjetName}] -  try auto connecting... ({config.IpAddress}:{config.Port})...");
                         await KeyenceConnectionManager.ConnectAsync(inkjetName, config.IpAddress, config.Port);
-                        Console.WriteLine($"[{inkjetName}] - ✅ connect success!");
                     }
 
-                    // 2. ถ้าเชื่อมต่อแล้ว (หรือเชื่อมต่อกลับไปสำเร็จ) ให้ Polling สถานะ
-                    if (KeyenceConnectionManager.IsConnected(inkjetName))
-                    {
-                        // ❗ เรียกเมธอด Polling เครื่องพิมพ์เดียว
-                        await KeyenceConnectionManager.PollSingleStatusAsync(inkjetName);
-                    }
+                    // 2. Polling สถานะเสมอ ถ้ายังต่อไม่ได้จะแจ้งหน้าจอว่า Disconnect
+                    await KeyenceConnectionManager.PollSingleStatusAsync(inkjetName);
                 }
                 catch (Exception ex)
                 {

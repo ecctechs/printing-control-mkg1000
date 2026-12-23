@@ -150,8 +150,8 @@ public static class KeyenceConnectionManager
             string block01 = string.Join(" ", parts);
 
             // block 02 = รหัสงาน + เลขรถ (ตัวอย่าง: L4-F937)
-            //string block02 = parts.Length > 0 && parts.Length > 1 ? parts[0] + parts[1] : "";
-            string block02 = (parts.ElementAtOrDefault(0) ?? string.Empty) + (parts.ElementAtOrDefault(1) ?? string.Empty);
+            // ถ้าข้อความมีส่วนเดียว ให้เว้น block 02 ว่างไว้ ไม่พิมพ์ข้อความซ้ำกับ block 01
+            string block02 = parts.Length > 1 ? parts[0] + parts[1] : string.Empty;
 
             // block 03 = รหัสใบงาน (ตัวอย่าง: 118-M250925015)
             //string block03 = parts.Length > 2 ? parts[2] : "";
@@ -326,6 +326,11 @@ public static class KeyenceConnectionManager
                     string statusCode = statusResponse.Split(',').LastOrDefault()?.Trim() ?? "Unknown";
                     finalStatusCodes = new List<string> { statusCode };
                 }
+            }
+            else
+            {
+                // ต่อเครื่องไม่ได้ ต้องแจ้งหน้าจอด้วย ไม่อย่างนั้นการ์ดจะค้างสถานะเก่า
+                finalStatusCodes = new List<string> { "Disconnected" };
             }
         }
         // 3. ดักจับ Exception (รวมถึง TimeoutException จาก KeyencePrinterConnector)

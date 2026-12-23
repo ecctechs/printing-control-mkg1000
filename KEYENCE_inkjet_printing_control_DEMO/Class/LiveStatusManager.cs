@@ -57,7 +57,7 @@ namespace KEYENCE_inkjet_printing_control_DEMO.Class
                     CurrentMessage = "Initializing..."
                 }
             );
-            //SaveStatusFile(); // บันทึกสถานะเริ่มต้นลงไฟล์
+            SaveStatusFile(); // บันทึกสถานะเริ่มต้นลงไฟล์
         }
             catch (Exception ex)
             {
