@@ -205,7 +205,7 @@ public static class KeyenceConnectionManager
             result.Success = false;
             result.ErrorCode = ex.Message;
             Console.WriteLine($"Exception sending message to {inkjetName}: {ex.Message}");
-            connector?.Disconnect();
+            // connector ตัดการเชื่อมต่อเองแล้ว ห้ามสั่งซ้ำที่นี่ เพราะอาจไปตัดการเชื่อมต่อใหม่ของอีกงาน
             return result;
         }
     }
@@ -336,8 +336,7 @@ public static class KeyenceConnectionManager
         // 3. ดักจับ Exception (รวมถึง TimeoutException จาก KeyencePrinterConnector)
         catch (Exception)
         {
-            // เมื่อเกิด Error ให้ตัดการเชื่อมต่อและตั้งสถานะเป็น Disconnected
-            connector?.Disconnect();
+            // connector ตัดการเชื่อมต่อเองแล้ว ที่นี่ตั้งแค่สถานะเป็น Disconnected
             finalStatusCodes = new List<string> { "Disconnected" };
         }
         finally
