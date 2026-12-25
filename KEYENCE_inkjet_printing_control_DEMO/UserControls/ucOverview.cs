@@ -15,6 +15,9 @@ namespace KEYENCE_inkjet_printing_control_DEMO.UserControls
     {
         private Timer _statusTimer;
 
+        // เครื่องที่กำลังถามสถานะอยู่ ไม่ให้รอบใหม่ถามซ้อนรอบเก่าที่ยังไม่จบ
+        private readonly HashSet<string> _pollingPrinters = new HashSet<string>();
+
         public ucOverview()
         {
             InitializeComponent();
@@ -22,34 +25,41 @@ namespace KEYENCE_inkjet_printing_control_DEMO.UserControls
             _statusTimer.Tick += StatusPollTimer_Tick;
         }
 
-        private async void StatusPollTimer_Tick(object sender, EventArgs e)
+        private void StatusPollTimer_Tick(object sender, EventArgs e)
         {
-            // ✅ เปลี่ยนโค้ดเพื่อสร้าง Reconnection Loop
-            var configs = ConfigManager.Load();
-
-            // วนลูปผ่านเครื่องพิมพ์ทั้งหมด
-            foreach (var config in configs)
+            // แต่ละเครื่องทำงานแยกกัน เครื่องที่ไม่ตอบจะไม่ทำให้เครื่องอื่นรอ
+            foreach (var config in ConfigManager.Load())
             {
-                string inkjetName = config.InkjetName;
+                _ = PollPrinterAsync(config);
+            }
+        }
 
-                try
-                {
-                    // 1. ถ้าขาดการเชื่อมต่อ ให้พยายามเชื่อมต่อใหม่
-                    if (!KeyenceConnectionManager.IsConnected(inkjetName))
-                    {
-                        Console.WriteLine($"[{inkjetName}] -  try auto connecting... ({config.IpAddress}:{config.Port})...");
-                        await KeyenceConnectionManager.ConnectAsync(inkjetName, config.IpAddress, config.Port);
-                    }
+        private async Task PollPrinterAsync(InkjetConfig config)
+        {
+            string inkjetName = config.InkjetName;
+            if (!_pollingPrinters.Add(inkjetName)) return;
 
-                    // 2. Polling สถานะเสมอ ถ้ายังต่อไม่ได้จะแจ้งหน้าจอว่า Disconnect
-                    await KeyenceConnectionManager.PollSingleStatusAsync(inkjetName);
-                }
-                catch (Exception ex)
+            try
+            {
+                // 1. ถ้าขาดการเชื่อมต่อ ให้พยายามเชื่อมต่อใหม่
+                if (!KeyenceConnectionManager.IsConnected(inkjetName))
                 {
-                    // ดักจับ Exception ที่หลุดออกมาจากการเชื่อมต่อ/Polling (เช่น TimeoutException)
-                    Console.WriteLine($"[{inkjetName}] - ❌ ERROR ใน Reconnection/Polling: {ex.Message}");
-                    // สถานะจะถูกตั้งเป็น Disconnected โดย KeyenceConnectionManager อยู่แล้ว
+                    Console.WriteLine($"[{inkjetName}] -  try auto connecting... ({config.IpAddress}:{config.Port})...");
+                    await KeyenceConnectionManager.ConnectAsync(inkjetName, config.IpAddress, config.Port);
                 }
+
+                // 2. Polling สถานะเสมอ ถ้ายังต่อไม่ได้จะแจ้งหน้าจอว่า Disconnect
+                await KeyenceConnectionManager.PollSingleStatusAsync(inkjetName);
+            }
+            catch (Exception ex)
+            {
+                // ดักจับ Exception ที่หลุดออกมาจากการเชื่อมต่อ/Polling (เช่น TimeoutException)
+                Console.WriteLine($"[{inkjetName}] - ❌ ERROR ใน Reconnection/Polling: {ex.Message}");
+                // สถานะจะถูกตั้งเป็น Disconnected โดย KeyenceConnectionManager อยู่แล้ว
+            }
+            finally
+            {
+                _pollingPrinters.Remove(inkjetName);
             }
         }
 

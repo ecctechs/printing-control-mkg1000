@@ -3,6 +3,7 @@ using System.IO;
 using System.Net.Http;
 using System.Net.Sockets;
 using System.Text;
+using System.Threading;
 using System.Threading.Tasks;
 
 /// <summary>
@@ -16,6 +17,13 @@ public class KeyencePrinterConnector
 
     private TcpClient _tcpClient;
     private NetworkStream _stream;
+
+    // เวลาสูงสุดที่รอคำตอบต่อหนึ่งคำสั่ง
+    private const int ResponseTimeoutMilliseconds = 5000;
+
+    // ให้ทำทีละงานต่อหนึ่งเครื่อง การถามสถานะกับการส่งข้อความใช้การเชื่อมต่อเดียวกัน
+    // ถ้าอ่านพร้อมกัน คำตอบจะสลับกันได้
+    private readonly SemaphoreSlim _gate = new SemaphoreSlim(1, 1);
 
     /// <summary>
     /// ตรวจสอบว่า Client เชื่อมต่อกับเครื่องพิมพ์อยู่หรือไม่
@@ -35,13 +43,11 @@ public class KeyencePrinterConnector
     /// <param name="timeoutMilliseconds">เวลาสูงสุดที่รอการเชื่อมต่อ (หน่วย: มิลลิวินาที)</param>
     public async Task ConnectAsync(string ipAddress, int port = 9004, int timeoutMilliseconds = 3000)
     {
+        await _gate.WaitAsync();
         try
         {
-            // ถ้ามีการเชื่อมต่อเก่าค้างอยู่ ให้ตัดการเชื่อมต่อก่อน
-            if (IsConnected)
-        {
-            Disconnect();
-        }
+            // อีกงานหนึ่งต่อให้แล้วระหว่างที่รอคิว ใช้การเชื่อมต่อนั้นต่อได้เลย
+            if (IsConnected) return;
 
         _tcpClient = new TcpClient();
 
@@ -74,6 +80,10 @@ public class KeyencePrinterConnector
         catch (Exception ex)
         {
             Console.WriteLine($"Failed ConnectAsync: {ex.Message}");
+        }
+        finally
+        {
+            _gate.Release();
         }
     }
 
@@ -127,48 +137,54 @@ public class KeyencePrinterConnector
     // KeyencePrinterConnector.cs
     public async Task<string> SendCommandAsync(string command)
     {
-        if (!IsConnected)
-        {
-            throw new InvalidOperationException("ยังไม่ได้เชื่อมต่อกับเครื่องพิมพ์");
-        }
-
-        // ✅ เพิ่มการตั้งค่า ReceiveTimeout (เช่น 5 วินาที) ก่อนการ Read
-        if (_tcpClient != null)
-        {
-            _tcpClient.ReceiveTimeout = 5000; // 5000 มิลลิวินาที (ปรับได้ตามต้องการ)
-        }
-
-        string fullCommand = command + "\r";
-        byte[] dataToSend = Encoding.ASCII.GetBytes(fullCommand);
-
-        await _stream.WriteAsync(dataToSend, 0, dataToSend.Length);
-
-        byte[] buffer = new byte[2048];
-
+        await _gate.WaitAsync();
         try
         {
-            int bytesRead = await _stream.ReadAsync(buffer, 0, buffer.Length);
-
-            if (bytesRead == 0)
+            if (!IsConnected)
             {
-                throw new Exception("เครื่องพิมพ์ปิดการเชื่อมต่ออย่างกะทันหัน");
+                throw new InvalidOperationException("ยังไม่ได้เชื่อมต่อกับเครื่องพิมพ์");
             }
 
-            string response = Encoding.ASCII.GetString(buffer, 0, bytesRead);
-            return response.Trim();
-        }
-        // ✅ ดักจับ IOException ที่เกิดจาก Socket Timeout โดยเฉพาะ
-        catch (IOException ex) when (ex.InnerException is SocketException se && se.SocketErrorCode == SocketError.TimedOut)
-        {
-            Disconnect();
-            // โยน TimeoutException เพื่อให้ KeyenceConnectionManager ดักจับต่อไป
-            throw new TimeoutException($"หมดเวลาการรอรับข้อมูลตอบกลับจากเครื่องพิมพ์ ({_tcpClient.ReceiveTimeout}ms)", ex);
+            // ReceiveTimeout ของ socket ไม่มีผลกับ ReadAsync จึงต้องจับเวลาเอง
+            Task<string> exchangeTask = ExchangeAsync(_stream, command);
+            Task completedTask = await Task.WhenAny(exchangeTask, Task.Delay(ResponseTimeoutMilliseconds));
+
+            if (completedTask != exchangeTask)
+            {
+                // การตัดการเชื่อมต่อด้านล่างจะทำให้ exchangeTask จบด้วย Exception จึงต้องรับไว้
+                _ = exchangeTask.ContinueWith(t => t.Exception, TaskContinuationOptions.OnlyOnFaulted);
+                throw new TimeoutException($"หมดเวลาการรอรับข้อมูลตอบกลับจากเครื่องพิมพ์ ({ResponseTimeoutMilliseconds}ms)");
+            }
+
+            return await exchangeTask;
         }
         catch (Exception)
         {
+            // ตัดการเชื่อมต่อทุกครั้งที่ผิดพลาด ไม่ให้คำตอบที่มาช้าไปปนกับคำสั่งถัดไป
             Disconnect();
             throw;
         }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    // ส่งหนึ่งคำสั่งและอ่านคำตอบของคำสั่งนั้น
+    private static async Task<string> ExchangeAsync(NetworkStream stream, string command)
+    {
+        byte[] dataToSend = Encoding.ASCII.GetBytes(command + "\r");
+        await stream.WriteAsync(dataToSend, 0, dataToSend.Length);
+
+        byte[] buffer = new byte[2048];
+        int bytesRead = await stream.ReadAsync(buffer, 0, buffer.Length);
+
+        if (bytesRead == 0)
+        {
+            throw new Exception("เครื่องพิมพ์ปิดการเชื่อมต่ออย่างกะทันหัน");
+        }
+
+        return Encoding.ASCII.GetString(buffer, 0, bytesRead).Trim();
     }
 
     #endregion
